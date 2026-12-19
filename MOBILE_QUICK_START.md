@@ -19,10 +19,8 @@ npx cap open android
 
 ## Option 3: Build APK
 ```bash
-npm run build
-npx cap sync
-npx cap open android
-# Di Android Studio: Build → Build APK(s)
+npm run android:apk
+# Hasil: android/app/build/outputs/apk/debug/app-debug.apk
 ```
 
 ## Mobile Features

@@ -14,13 +14,15 @@
     "postinstall": "prisma generate",
     "cap:sync": "npx cap sync",
     "cap:android": "npx cap open android",
+    "android:apk": "npx cap sync android && cd android && .\\gradlew.bat assembleDebug",
     "cap:build": "npm run build && npx cap sync",
     "android:dev": "npm run cap:build && npm run cap:android"
   },
   "dependencies": {
-    "@capacitor/android": "^8.2.0",
-    "@capacitor/cli": "^7.6.0",
-    "@capacitor/core": "^8.2.0",
+    "@capacitor/android": "^8.7.1",
+    "@capacitor/app": "^8.1.2",
+    "@capacitor/cli": "^8.7.1",
+    "@capacitor/core": "^8.7.1",
     "@headlessui/react": "^2.2.9",
     "@supabase-labs/y-supabase": "^0.1.0",
     "@supabase/auth-helpers-nextjs": "^0.10.0",

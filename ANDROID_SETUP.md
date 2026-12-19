@@ -52,54 +52,44 @@ Di Android Studio:
 Emulator akan build dan launch app Gridio.
 
 **Step 5: Test**
-- App akan load dari localhost (automatic via Capacitor config)
+- App membuka URL di `capacitor.config.ts` (default: Vercel). Untuk server lokal, set `CAPACITOR_SERVER_URL=http://10.0.2.2:3000` lalu jalankan `npx cap sync android`
 - Simulasi sama seperti APK asli
 - Try input cepat: `BCA makanan 20000`
 
 ---
 
-### B. Build APK untuk Production
+### B. Build APK
 
-#### Persyaratan:
-- Java Development Kit (JDK) 17+
-- Android SDK (via Android Studio)
-- Node.js (sudah ada)
-- Capacitor AndroidSL configured (done)
+APK ini adalah WebView yang membuka `https://gridio1.vercel.app`. Project memakai API routes, middleware, dan Prisma yang butuh server, jadi `server.url` di `capacitor.config.ts` **jangan dihapus**. Akibatnya:
+- App butuh koneksi internet.
+- Perubahan web cukup di-deploy ke Vercel, tidak perlu build APK ulang.
+- Build ulang hanya perlu kalau config Capacitor, plugin, ikon, atau kode native berubah.
 
-#### Steps:
+#### Persyaratan
+- JDK 21
+- Android SDK Platform 36 (Capacitor 8, minimal Android 7.0 / API 24)
 
-1. **Build Next.js**
-   ```bash
-   npm run build
-   ```
+#### Build debug APK (Windows)
+```bash
+npm run android:apk
+```
+Hasil: `android/app/build/outputs/apk/debug/app-debug.apk`
 
-2. **Update Capacitor config untuk production**
-   Edit `capacitor.config.ts` dan ubah:
-   ```typescript
-   // Hapus server.url untuk production
-   const config: CapacitorConfig = {
-     appId: 'com.ravination.gridio',
-     appName: 'gridio',
-     webDir: 'public'
-   };
-   ```
+#### Install ke HP (USB debugging aktif)
+```bash
+adb install -r android/app/build/outputs/apk/debug/app-debug.apk
+```
 
-3. **Sync & build APK**
-   ```bash
-   npx cap sync
-   npx cap open android
-   ```
+#### Pakai server lain
+Set `CAPACITOR_SERVER_URL` (misalnya `http://10.0.2.2:3000` untuk emulator) sebelum menjalankan `npm run android:apk`.
 
-4. **Di Android Studio**
-   - Build → Build Bundle(s)/APK(s) → Build APK(s)
-   - Tunggu proses build selesai
-
-5. **Hasilnya**
-   - APK: `android/app/build/outputs/apk/debug/app-debug.apk`
-   - Bisa install ke device/emulator dengan:
-     ```bash
-     adb install android/app/build/outputs/apk/debug/app-debug.apk
-     ```
+#### Error "Unable to establish loopback connection"
+Java gagal membuat soket di folder temp Windows. Arahkan ke folder lain yang sudah ada (PowerShell):
+```powershell
+New-Item -ItemType Directory -Force C:\codes\jsock
+$env:JAVA_TOOL_OPTIONS='-Djdk.net.unixdomain.tmpdir=C:/codes/jsock'
+npm run android:apk
+```
 
 ---
 
