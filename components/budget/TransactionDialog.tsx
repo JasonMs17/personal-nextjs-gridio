@@ -81,7 +81,7 @@ function TransactionForm({
             categories.find((c) => c.type === type)?.id ??
             '',
       toAccountId: type === 'transfer' ? prev.toAccountId : '',
-      exclude: type === 'expense' ? prev.exclude : false
+      exclude: type === 'transfer' ? false : prev.exclude
     }))
     setError('')
   }
@@ -105,7 +105,7 @@ function TransactionForm({
       categoryId: isTransfer ? null : values.categoryId,
       amount,
       description: values.description.trim(),
-      exclude: values.type === 'expense' ? values.exclude : false,
+      exclude: isTransfer ? false : values.exclude,
       transactionDate: values.transactionDate
     })
   }
@@ -221,7 +221,7 @@ function TransactionForm({
         </div>
       </div>
 
-      {values.type === 'expense' && (
+      {!isTransfer && (
         <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-slate-200 px-3.5 py-3 transition hover:bg-slate-50">
           <input
             type="checkbox"
@@ -232,7 +232,9 @@ function TransactionForm({
           <span>
             <span className="block text-sm font-medium text-slate-800">Exclude from totals</span>
             <span className="block text-xs text-slate-500">
-              Still deducted from the account, but not counted as spending (e.g. reimbursable or one-off costs).
+              {values.type === 'income'
+                ? 'Still added to the account, but not counted as income (e.g. money to cover a purchase or a reimbursement).'
+                : 'Still deducted from the account, but not counted as spending (e.g. reimbursable or one-off costs).'}
             </span>
           </span>
         </label>
