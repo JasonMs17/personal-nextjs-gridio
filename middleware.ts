@@ -7,6 +7,9 @@ export async function middleware(req: NextRequest) {
   const pathname = req.nextUrl.pathname
   const isApiRoute = pathname === '/api' || pathname.startsWith('/api/')
 
+  // Called by Vercel Cron, which has no user session. Returns no data.
+  if (pathname === '/api/keep-alive') return res
+
   try {
     const supabase = createMiddlewareClient({ req, res })
 
