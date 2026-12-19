@@ -4,25 +4,27 @@ import { createMiddlewareClient } from '@supabase/auth-helpers-nextjs'
 
 export async function middleware(req: NextRequest) {
   const res = NextResponse.next()
-  const supabase = createMiddlewareClient({ req, res })
+  const pathname = req.nextUrl.pathname
+  const isApiRoute = pathname === '/api' || pathname.startsWith('/api/')
 
   try {
-    const {
-      data: { session },
-      error
-    } = await supabase.auth.getSession()
+    const supabase = createMiddlewareClient({ req, res })
 
-    // Stop retry loop - if error on getSession, don't retry
-    if (error) {
-      console.error('Session check error:', error.message)
-      // Continue without session to avoid infinite retry
+    // getUser() verifies the token with Supabase. getSession() only reads the
+    // cookie, which a client can forge, so it must not be used to grant access.
+    const {
+      data: { user }
+    } = await supabase.auth.getUser()
+
+    // API clients get a 401 instead of a redirect to the login page
+    if (isApiRoute) {
+      return user ? res : unauthorized()
     }
 
-    const pathname = req.nextUrl.pathname
     const isAuthRoute = pathname.startsWith('/login')
 
     // Redirect unauthenticated users to login
-    if (!session && !isAuthRoute) {
+    if (!user && !isAuthRoute) {
       const redirectUrl = req.nextUrl.clone()
       redirectUrl.pathname = '/login'
       redirectUrl.searchParams.set('redirectedFrom', pathname)
@@ -30,21 +32,25 @@ export async function middleware(req: NextRequest) {
     }
 
     // Prevent logged-in users from visiting login
-    if (session && isAuthRoute) {
+    if (user && isAuthRoute) {
       return NextResponse.redirect(new URL('/', req.url))
     }
 
     return res
   } catch (error) {
     console.error('Middleware error:', error)
-    // Return response to avoid infinite error loops
+    // Never expose data when the check itself fails
+    if (isApiRoute) return unauthorized()
+    // Pages hold no data themselves; let them through to avoid redirect loops
     return res
   }
 }
 
+const unauthorized = () => NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+
 export const config = {
   matcher: [
     // Match all paths except:
-    '/((?!api|_next/static|_next/image|favicon.ico|public|.well-known).*)',
+    '/((?!_next/static|_next/image|favicon.ico|public|.well-known).*)',
   ]
 }

@@ -19,6 +19,11 @@ export default function ClientLayout({ children }: { children: React.ReactNode }
   const fetchWorkspaces = async () => {
     try {
       const res = await fetch('/api/workspaces')
+      if (res.status === 401) {
+        window.location.assign('/login')
+        return
+      }
+      if (!res.ok) throw new Error('Failed to fetch workspaces')
       const data = await res.json()
       console.log('🔄 ClientLayout - Fetched workspaces:', data.length)
       setWorkspaces(data)
