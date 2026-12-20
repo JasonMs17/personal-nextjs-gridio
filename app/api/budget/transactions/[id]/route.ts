@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server'
+import { Prisma } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
 
 const VALID_TYPES = ['income', 'expense', 'transfer'] as const
@@ -11,6 +12,35 @@ const parseDateOnly = (dateStr: string) => {
   return new Date(date.toISOString().split('T')[0])
 }
 
+type BalanceFields = {
+  type: string
+  accountId: string
+  toAccountId: string | null
+  amount: Prisma.Decimal
+}
+
+// What a saved transaction did to each account's balance
+const balanceEffects = (t: BalanceFields): [string, Prisma.Decimal][] => {
+  if (t.type === 'income') return [[t.accountId, t.amount]]
+  if (t.type === 'expense') return [[t.accountId, t.amount.negated()]]
+  return t.toAccountId
+    ? [[t.accountId, t.amount.negated()], [t.toAccountId, t.amount]]
+    : [[t.accountId, t.amount.negated()]]
+}
+
+// Net change per account when `before` is undone and `after` is applied
+const balanceChanges = (before: BalanceFields, after: BalanceFields) => {
+  const changes = new Map<string, Prisma.Decimal>()
+  const add = (accountId: string, amount: Prisma.Decimal) =>
+    changes.set(accountId, (changes.get(accountId) ?? new Prisma.Decimal(0)).plus(amount))
+
+  balanceEffects(before).forEach(([accountId, amount]) => add(accountId, amount.negated()))
+  balanceEffects(after).forEach(([accountId, amount]) => add(accountId, amount))
+
+  // Fixed order so two simultaneous edits can't deadlock on the same accounts
+  return [...changes].filter(([, amount]) => !amount.isZero()).sort(([a], [b]) => (a < b ? -1 : 1))
+}
+
 // PUT /api/budget/transactions/[id] - update transaction
 export async function PUT(
   request: Request,
@@ -20,19 +50,6 @@ export async function PUT(
     const { id } = await params
     const body = await request.json()
     const { accountId, toAccountId, categoryId, type, amount, description, transactionDate, exclude } = body
-
-    // Get existing transaction
-    const existing = await prisma.budgetTransaction.findUnique({
-      where: { id },
-      include: { account: true, toAccount: true }
-    })
-
-    if (!existing) {
-      return NextResponse.json(
-        { error: 'Transaction not found' },
-        { status: 404 }
-      )
-    }
 
     // Prepare update data
     const updateData: any = {}
@@ -82,117 +99,50 @@ export async function PUT(
       updateData.exclude = exclude
     }
 
-    // Use transaction to ensure atomicity when updating balance
-    const finalType = type || existing.type
-    const finalAmount = Number(amount) || Number(existing.amount)
-    const finalAccountId = accountId || existing.accountId
-    const finalToAccountId = toAccountId || existing.toAccountId
-    const oldAmount = Number(existing.amount)
-    const oldAccountId = existing.accountId
+    const result = await prisma.$transaction(async (tx) => {
+      // Lock the row so a simultaneous edit can't undo the same old amount twice
+      await tx.$queryRaw`SELECT id FROM budget_transactions WHERE id = ${id} FOR UPDATE`
+      const existing = await tx.budgetTransaction.findUnique({ where: { id } })
+      if (!existing) return { error: 'Transaction not found', status: 404 }
 
-    // If amount or account changed, we need to adjust balances
-    if (finalAmount !== oldAmount || finalAccountId !== oldAccountId) {
-      const updates: any[] = [
-        prisma.budgetTransaction.update({
-          where: { id },
-          data: updateData,
-          include: {
-            account: true,
-            toAccount: true,
-            category: true
-          }
-        }),
-        // Revert old account balance
-        prisma.account.update({
-          where: { id: oldAccountId },
-          data: {
-            balance: {
-              increment:
-                existing.type === 'income'
-                  ? -oldAmount
-                  : existing.type === 'expense'
-                    ? oldAmount
-                    : existing.type === 'transfer'
-                      ? oldAmount
-                      : 0
-            }
-          }
-        }),
-        // Apply new account balance
-        prisma.account.update({
-          where: { id: finalAccountId },
-          data: {
-            balance: {
-              increment:
-                finalType === 'income'
-                  ? finalAmount
-                  : finalType === 'expense'
-                    ? -finalAmount
-                    : finalType === 'transfer'
-                      ? -finalAmount
-                      : 0
-            }
-          }
+      const finalType = updateData.type ?? existing.type
+      if (finalType === 'transfer') {
+        const from = updateData.accountId ?? existing.accountId
+        const to = updateData.toAccountId ?? existing.toAccountId
+        if (!to) return { error: 'toAccountId is required for transfer type', status: 400 }
+        if (from === to) return { error: 'Cannot transfer to the same account', status: 400 }
+        updateData.toAccountId = to
+        updateData.categoryId = null
+      } else {
+        updateData.toAccountId = null
+      }
+
+      const saved = await tx.budgetTransaction.update({ where: { id }, data: updateData })
+      for (const [accountId, change] of balanceChanges(existing, saved)) {
+        await tx.account.update({
+          where: { id: accountId },
+          data: { balance: { increment: change } }
         })
-      ]
-
-      // Add toAccount updates only if needed
-      if (finalToAccountId && finalToAccountId !== oldAccountId) {
-        updates.push(
-          prisma.account.update({
-            where: { id: finalToAccountId },
-            data: {
-              balance: { increment: finalAmount }
-            }
-          })
-        )
       }
 
-      // Revert old toAccount if transfer changed
-      if (existing.toAccountId && finalToAccountId !== existing.toAccountId) {
-        updates.push(
-          prisma.account.update({
-            where: { id: existing.toAccountId },
-            data: {
-              balance: { decrement: oldAmount }
-            }
-          })
-        )
-      }
-
-      const [updated] = await prisma.$transaction(updates)
-
-      return NextResponse.json(
-        {
-          ...updated,
-          amount: Number(updated.amount),
-          account: updated.account ? { ...updated.account, balance: Number(updated.account.balance) } : null,
-          toAccount: updated.toAccount ? { ...updated.toAccount, balance: Number(updated.toAccount.balance) } : null
-        },
-        { status: 200 }
-      )
-    } else {
-      // Simple update without balance changes
-      const updated = await prisma.budgetTransaction.update({
+      const updated = await tx.budgetTransaction.findUniqueOrThrow({
         where: { id },
-        data: updateData,
-        include: {
-          account: true,
-          toAccount: true,
-          category: true
-        }
+        include: { account: true, toAccount: true, category: true }
       })
+      return { updated }
+    })
 
-      return NextResponse.json(
-        {
-          ...updated,
-          amount: Number(updated.amount),
-          account: updated.account ? { ...updated.account, balance: Number(updated.account.balance) } : null,
-          toAccount: updated.toAccount ? { ...updated.toAccount, balance: Number(updated.toAccount.balance) } : null
-        },
-        { status: 200 }
-      )
+    if ('error' in result) {
+      return NextResponse.json({ error: result.error }, { status: result.status })
     }
+
+    const { updated } = result
+    return NextResponse.json({
+      ...updated,
+      amount: Number(updated.amount),
+      account: { ...updated.account, balance: Number(updated.account.balance) },
+      toAccount: updated.toAccount ? { ...updated.toAccount, balance: Number(updated.toAccount.balance) } : null
+    })
   } catch (error) {
     console.error('Error updating budget transaction:', error)
     return NextResponse.json(
